@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Прогноза за времето</string>
+    <string name="enter_city_name">Въведете име на град</string>
+    <string name="get_weather">Виж времето</string>
+    <string name="use_my_location">Използвай моето местоположение</string>
+    <string name="search">Търсене</string>
+    <string name="favorites">Любими</string>
+    <string name="add_to_favorites">Добави в любими</string>
+    <string name="remove_from_favorites">Премахни от любими</string>
+    <string name="no_favorites_yet">Няма любими градове</string>
+    <string name="loading_weather">Зареждане на времето...</string>
+    <string name="error_location">Местоположението не е достъпно или няма разрешение</string>
+    <string name="error_network">Градът не е намерен или проблем с мрежата</string>
+    <string name="feels_like">Усеща се като</string>
+    <string name="humidity">Влажност</string>
+    <string name="wind">Вятър</string>
+    <string name="switch_language">EN / BG</string>
+</resources>

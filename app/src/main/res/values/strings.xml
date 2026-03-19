@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Weather App</string>
+    <string name="enter_city_name">Enter city name</string>
+    <string name="get_weather">Get Weather</string>
+    <string name="use_my_location">Use My Location</string>
+    <string name="search">Search</string>
+    <string name="favorites">Favorites</string>
+    <string name="add_to_favorites">Add to Favorites</string>
+    <string name="remove_from_favorites">Remove from Favorites</string>
+    <string name="no_favorites_yet">No favorites yet</string>
+    <string name="loading_weather">Loading weather...</string>
+    <string name="error_location">Location not available or permission denied</string>
+    <string name="error_network">City not found or network error</string>
+    <string name="feels_like">Feels like</string>
+    <string name="humidity">Humidity</string>
+    <string name="wind">Wind</string>
+    <string name="switch_language">EN / BG</string>
+</resources>
