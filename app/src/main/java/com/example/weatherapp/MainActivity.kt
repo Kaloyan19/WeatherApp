@@ -1,6 +1,7 @@
 package com.example.weatherapp
 
 import android.content.Context
+import androidx.compose.ui.res.painterResource
 import android.content.SharedPreferences
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -25,7 +26,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import coil.compose.AsyncImage
 import com.example.weatherapp.model.WeatherResponse
 import com.example.weatherapp.ui.theme.WeatherAppTheme
 import java.util.Locale
@@ -35,10 +35,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import com.example.weatherapp.model.ForecastItem
 import androidx.compose.foundation.lazy.LazyRow
-import coil.compose.rememberAsyncImagePainter
-import coil.request.ImageRequest
 import androidx.compose.foundation.Image
-import coil.request.CachePolicy
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
+import android.Manifest
+
+
 
 class MainActivity : ComponentActivity() {
 
@@ -97,6 +100,15 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun WeatherSearchScreen(viewModel: WeatherViewModel = viewModel()) {
     val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            viewModel.getWeatherByCurrentLocation(context)
+        } else {
+            println("User denied location permission")
+        }
+    }
     val weatherState by viewModel.weatherState.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -177,7 +189,14 @@ fun WeatherSearchScreen(viewModel: WeatherViewModel = viewModel()) {
 
         Spacer(modifier = Modifier.height(12.dp))
         Button(
-            onClick = { viewModel.getWeatherByCurrentLocation(context) },
+            onClick = {
+                val permission = Manifest.permission.ACCESS_FINE_LOCATION
+                if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+                    viewModel.getWeatherByCurrentLocation(context)
+                } else {
+                    permissionLauncher.launch(permission)
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
         ) {
@@ -192,7 +211,7 @@ fun WeatherSearchScreen(viewModel: WeatherViewModel = viewModel()) {
                     viewModel.checkIfFavorite(context, state.weather.name)
                 }
                 WeatherDisplay(weather = state.weather, viewModel = viewModel, context = context)
-                ForecastSection(viewModel.forecast.collectAsState().value)
+                ForecastSection(viewModel.forecast.collectAsState().value, viewModel, context)
             }
 
             else -> {
@@ -210,7 +229,14 @@ fun WeatherDisplay(
 ) {
     val isFavorite by viewModel.isFavorite.collectAsState()
 
-    val dayIcon = weather.weather[0].icon.replace("n", "d")
+    val iconRes = when (weather.weather[0].icon.take(2)) {
+        "01", "02" -> R.drawable.ic_clear
+        "03", "04" -> R.drawable.ic_clouds
+        "09", "10" -> R.drawable.ic_rain
+        "11"       -> R.drawable.ic_thunder
+        "13"       -> R.drawable.ic_snow
+        else       -> R.drawable.ic_clouds
+    }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -220,14 +246,17 @@ fun WeatherDisplay(
             Text(weather.name, style = MaterialTheme.typography.headlineMedium)
             Spacer(modifier = Modifier.height(8.dp))
 
-            AsyncImage(
-                model = "http://openweathermap.org/img/wn/${dayIcon}@2x.png",
+            Image(
+                painter = painterResource(id = iconRes),
                 contentDescription = null,
                 modifier = Modifier.size(80.dp)
             )
 
-            Text("${weather.main.temp}°C", style = MaterialTheme.typography.displaySmall)
-            Text(weather.weather[0].description, style = MaterialTheme.typography.titleMedium)
+            Text("${weather.main.temp.toInt()}°C", style = MaterialTheme.typography.displaySmall)
+            Text(
+                translateDescription(weather.weather[0].description, context),
+                style = MaterialTheme.typography.titleMedium
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -235,9 +264,9 @@ fun WeatherDisplay(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                InfoItem(label = stringResource(R.string.feels_like), value = "${weather.main.feels_like}°C")
+                InfoItem(label = stringResource(R.string.feels_like), value = "${weather.main.feels_like.toInt()}°C")
                 InfoItem(label = stringResource(R.string.humidity), value = "${weather.main.humidity}%")
-                InfoItem(label = stringResource(R.string.wind), value = "${weather.wind.speed} m/s")
+                InfoItem(label = stringResource(R.string.wind), value = "${weather.wind.speed.toInt()} ${stringResource(R.string.wind_speed)}")
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -278,6 +307,30 @@ fun InfoItem(label: String, value: String) {
     }
 }
 
+fun translateDescription(english: String, context: Context): String {
+    val isBulgarian = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        .getString("language", "en") == "bg"
+
+    if (!isBulgarian) return english
+
+    return when (english.lowercase()) {
+        "clear sky"        -> "ясно небе"
+        "few clouds"       -> "малко облаци"
+        "scattered clouds" -> "разпръснати облаци"
+        "broken clouds"    -> "разкъсани облаци"
+        "overcast clouds"  -> "облачно"
+        "shower rain"      -> "краткотраен дъжд"
+        "rain"             -> "дъжд"
+        "light rain"       -> "лек дъжд"
+        "moderate rain"    -> "умерен дъжд"
+        "thunderstorm"     -> "гръмотевична буря"
+        "snow"             -> "сняг"
+        "light snow"       -> "лек сняг"
+        "mist", "fog"      -> "мъгла"
+        else               -> english
+    }
+}
+
 @Composable
 fun FavoritesScreen(
     viewModel: WeatherViewModel,
@@ -287,12 +340,24 @@ fun FavoritesScreen(
     val favorites by viewModel.favorites.collectAsState()
     val favoritesWeather by viewModel.favoritesWeather.collectAsState()
 
-    LaunchedEffect(favorites) {
+    LaunchedEffect(Unit) {
+        println("LaunchedEffect(Unit) - calling loadFavorites")
         viewModel.loadFavorites(context)
-        viewModel.loadFavoritesWeather(context)
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+    LaunchedEffect(favorites) {
+        println("LaunchedEffect(favorites) triggered - size: ${favorites.size}")
+        if (favorites.isNotEmpty()) {
+            println("Calling loadFavoritesWeather")
+            viewModel.loadFavoritesWeather(context)
+            println("loadFavoritesWeather returned")
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Text(stringResource(R.string.favorites), style = MaterialTheme.typography.headlineMedium)
 
         if (favorites.isEmpty()) {
@@ -301,10 +366,11 @@ fun FavoritesScreen(
             LazyColumn {
                 items(favorites) { city ->
                     val weather = favoritesWeather[city.cityName]
+
                     Card(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp)
+                            .width(340.dp)
+                            .padding(vertical = 8.dp)
                             .clickable {
                                 viewModel.updateSearchQuery(city.cityName)
                                 viewModel.searchWeather()
@@ -312,21 +378,36 @@ fun FavoritesScreen(
                             }
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier
+                                .padding(24.dp)
+                                .fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(city.cityName, style = MaterialTheme.typography.bodyLarge)
+
                             if (weather != null) {
-                                AsyncImage(
-                                    model = "http://openweathermap.org/img/wn/${weather.weather[0].icon}@2x.png",
+                                val iconRes = when (weather.weather[0].icon.take(2)) {
+                                    "01", "02" -> R.drawable.ic_clear
+                                    "03", "04" -> R.drawable.ic_clouds
+                                    "09", "10" -> R.drawable.ic_rain
+                                    "11"       -> R.drawable.ic_thunder
+                                    "13"       -> R.drawable.ic_snow
+                                    else       -> R.drawable.ic_clouds
+                                }
+
+                                Image(
+                                    painter = painterResource(id = iconRes),
                                     contentDescription = null,
                                     modifier = Modifier.size(50.dp)
                                 )
-                                Text("${weather.main.temp}°C", style = MaterialTheme.typography.titleMedium)
-                                Text("${stringResource(R.string.feels_like)}: ${weather.main.feels_like}°C")
-                                Text(weather.weather[0].description)
+
+                                Text("${weather.main.temp.toInt()}°C", style = MaterialTheme.typography.titleMedium)
+                                Text("${stringResource(R.string.feels_like)}: ${weather.main.feels_like.toInt()}°C")
+                                Text(translateDescription(weather.weather[0].description, context))
                             }
+
                             Spacer(modifier = Modifier.height(12.dp))
+
                             Button(
                                 onClick = { viewModel.removeFromFavorites(context, city.cityName) },
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
@@ -342,42 +423,63 @@ fun FavoritesScreen(
 }
 
 @Composable
-fun ForecastSection(forecast: List<ForecastItem>) {
+fun ForecastSection(forecast: List<ForecastItem>, viewModel: WeatherViewModel, context: android.content.Context) {
     if (forecast.isEmpty()) return
 
     Column(modifier = Modifier.fillMaxWidth().padding(top = 24.dp)) {
-        Text("5-Day Forecast", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
+        Text(
+            text = stringResource(R.string.five_day_forecast),
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(bottom = 12.dp)
+        )
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth()
+        ) {
             items(forecast) { day ->
                 val date = java.text.SimpleDateFormat("EEE dd MMM", java.util.Locale.getDefault())
                     .format(java.util.Date(day.dt * 1000))
 
-                val rawIcon = day.weather[0].icon
-                val dayIcon = rawIcon.replace("n", "d")
+                val iconRes = when (day.weather[0].icon.take(2)) {
+                    "01", "02" -> R.drawable.ic_clear
+                    "03", "04" -> R.drawable.ic_clouds
+                    "09", "10" -> R.drawable.ic_rain
+                    "11"       -> R.drawable.ic_thunder
+                    "13"       -> R.drawable.ic_snow
+                    else       -> R.drawable.ic_clouds
+                }
 
-                Card(modifier = Modifier.width(118.dp)) {
+                Card(
+                    modifier = Modifier
+                        .width(130.dp)
+                        .padding(horizontal = 8.dp)
+                ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier
+                            .padding(12.dp)
+                            .fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(date, style = MaterialTheme.typography.bodySmall)
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data("http://openweathermap.org/img/wn/${dayIcon}@2x.png")
-                                .diskCachePolicy(CachePolicy.DISABLED)
-                                .memoryCachePolicy(CachePolicy.DISABLED)
-                                .build(),
+                        Image(
+                            painter = painterResource(id = iconRes),
                             contentDescription = null,
                             modifier = Modifier.size(56.dp)
                         )
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        Text("Min ${day.main.temp.toInt() - 3}°", style = MaterialTheme.typography.bodyMedium)
-                        Text("Max ${day.main.temp.toInt() + 3}°", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${stringResource(R.string.min)} ${day.main.temp.toInt() - 3}°",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "${stringResource(R.string.max)} ${day.main.temp.toInt() + 3}°",
+                            style = MaterialTheme.typography.titleMedium
+                        )
                     }
                 }
             }

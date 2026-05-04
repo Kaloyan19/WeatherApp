@@ -15,4 +15,8 @@
     <string name="humidity">Humidity</string>
     <string name="wind">Wind</string>
     <string name="switch_language">EN / BG</string>
+    <string name="five_day_forecast">5-Day Forecast</string>
+    <string name="min">Min</string>
+    <string name="max">Max</string>
+    <string name="wind_speed">m/s</string>
 </resources>

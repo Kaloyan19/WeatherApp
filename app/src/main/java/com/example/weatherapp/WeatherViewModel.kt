@@ -2,7 +2,6 @@ package com.example.weatherapp
 
 import android.content.Context
 import android.content.pm.PackageManager
-import android.location.LocationManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +17,11 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import com.example.weatherapp.model.ForecastItem
 import com.example.weatherapp.model.MainData
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import android.location.Location
+import com.google.android.gms.location.CurrentLocationRequest
+import kotlinx.coroutines.Dispatchers
 
 sealed class WeatherState {
     object Initial : WeatherState()
@@ -47,25 +51,30 @@ class WeatherViewModel : ViewModel() {
     private val _forecast = MutableStateFlow<List<ForecastItem>>(emptyList())
     val forecast: StateFlow<List<ForecastItem>> = _forecast.asStateFlow()
 
+    private val cityTranslations = mapOf(
+        "София"   to "Sofia",
+        "Пловдив" to "Plovdiv",
+        "Варна"   to "Varna",
+        "Бургас"  to "Burgas",
+        "Русе"    to "Ruse"
+    )
+
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
     }
 
     fun searchWeather() {
-        val city = _searchQuery.value
-        if (city.isBlank()) return
-        _weatherState.value = WeatherState.Loading
+        val query = searchQuery.value.trim()
+        val englishQuery = cityTranslations[query.lowercase()] ?: query
         viewModelScope.launch {
             try {
-                val response = RetrofitInstance.api.getWeatherByCity(
-                    cityName = city,
-                    apiKey = apiKey
-                )
-                println("🔥 API RESPONSE: ${response.weather[0].icon}")
+                _weatherState.value = WeatherState.Loading
+                val response = RetrofitInstance.api.getWeatherByCity(englishQuery, apiKey)
                 _weatherState.value = WeatherState.Success(response)
-                loadForecast(city)
+                updateSearchQuery(response.name)
+                loadForecast(englishQuery)
             } catch (e: Exception) {
-                _weatherState.value = WeatherState.Error("City not found or network error")
+                _weatherState.value = WeatherState.Error("City not found")
             }
         }
     }
@@ -84,20 +93,31 @@ class WeatherViewModel : ViewModel() {
     }
 
     fun loadFavoritesWeather(context: Context) {
-        viewModelScope.launch {
+        println("loadFavoritesWeather START - thread: ${Thread.currentThread().name}")
+        viewModelScope.launch(Dispatchers.IO) {
+            println("loadFavoritesWeather INSIDE COROUTINE - thread: ${Thread.currentThread().name}")
             val favoritesList = _favorites.value
+            println("favorites count: ${favoritesList.size}")
+            if (favoritesList.isEmpty()) {
+                println("Empty list, returning")
+                return@launch
+            }
+
             val weatherMap = mutableMapOf<String, WeatherResponse>()
             favoritesList.forEach { city ->
+                println("Fetching weather for: ${city.cityName}")
                 try {
                     val response = RetrofitInstance.api.getWeatherByCity(
                         cityName = city.cityName,
                         apiKey = apiKey
                     )
                     weatherMap[city.cityName] = response
+                    println("Got weather for: ${city.cityName}")
                 } catch (e: Exception) {
-                    println("Failed to load weather for ${city.cityName}")
+                    println("Failed for ${city.cityName}: ${e.message}")
                 }
             }
+            println("loadFavoritesWeather DONE - updating state")
             _favoritesWeather.value = weatherMap
         }
     }
@@ -129,7 +149,7 @@ class WeatherViewModel : ViewModel() {
                 db.favoriteCityDao().delete(existing)
                 _isFavorite.value = false
                 loadFavorites(context)
-                println("🗑️ Removed from favorites: $cityName")
+                println("Removed from favorites: $cityName")
             }
         }
     }
@@ -143,39 +163,64 @@ class WeatherViewModel : ViewModel() {
     }
 
     fun getWeatherByCurrentLocation(context: Context) {
-        if (ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.ACCESS_FINE_LOCATION
-            )
-            != PackageManager.PERMISSION_GRANTED
-        ) {
+        println("USE MY LOCATION BUTTON PRESSED")
+
+        if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED) {
+            println("Permission NOT granted")
             _weatherState.value = WeatherState.Error("Location permission not granted")
             return
         }
+        println("Permission granted")
 
-        viewModelScope.launch {
-            try {
-                val locationManager =
-                    context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-                val location = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                    ?: locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+        _weatherState.value = WeatherState.Loading
 
+        val fusedClient = LocationServices.getFusedLocationProviderClient(context)
+
+        fusedClient.lastLocation
+            .addOnSuccessListener { location: Location? ->
                 if (location != null) {
-                    _weatherState.value = WeatherState.Loading
-                    val response = RetrofitInstance.api.getWeatherByLocation(
-                        lat = location.latitude,
-                        lon = location.longitude,
-                        apiKey = apiKey
-                    )
-                    _weatherState.value = WeatherState.Success(response)
-                    loadForecast(response.name)
-                    updateSearchQuery(response.name)  // auto-fill city name
+                    println("Got cached location: ${location.latitude}, ${location.longitude}")
+                    viewModelScope.launch { fetchWeatherForLocation(location) }
                 } else {
-                    _weatherState.value = WeatherState.Error("Location not available")
+                    println("No cached location, requesting fresh fix...")
+                    val request = CurrentLocationRequest.Builder()
+                        .setDurationMillis(10_000)
+                        .setMaxUpdateAgeMillis(60_000)
+                        .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
+                        .build()
+
+                    fusedClient.getCurrentLocation(request, null)
+                        .addOnSuccessListener { freshLocation: Location? ->
+                            if (freshLocation != null) {
+                                viewModelScope.launch { fetchWeatherForLocation(freshLocation) }
+                            } else {
+                                _weatherState.value = WeatherState.Error("Could not determine location")
+                            }
+                        }
+                        .addOnFailureListener {
+                            _weatherState.value = WeatherState.Error("Could not determine location")
+                        }
                 }
-            } catch (e: Exception) {
-                _weatherState.value = WeatherState.Error("Could not get location weather")
             }
+            .addOnFailureListener {
+                _weatherState.value = WeatherState.Error("Could not determine location")
+            }
+    }
+
+    private suspend fun fetchWeatherForLocation(location: Location) {
+        try {
+            val response = RetrofitInstance.api.getWeatherByLocation(
+                lat = location.latitude,
+                lon = location.longitude,
+                apiKey = apiKey
+            )
+            _weatherState.value = WeatherState.Success(response)
+            updateSearchQuery(response.name)
+            loadForecast(response.name)
+        } catch (e: Exception) {
+            println("Weather fetch failed: ${e.message}")
+            _weatherState.value = WeatherState.Error("Could not load weather for your location")
         }
     }
 
@@ -194,11 +239,11 @@ class WeatherViewModel : ViewModel() {
                         ForecastItem(
                             dt = dayItems[0].dt,
                             main = MainData(
-                                temp = (minTemp + maxTemp) / 2.0,  // average for internal use
+                                temp = (minTemp + maxTemp) / 2.0,
                                 feels_like = dayItems[0].main.feels_like,
                                 humidity = dayItems[0].main.humidity
                             ),
-                            weather = dayItems[0].weather   // day-time icon (always colored)
+                            weather = dayItems[0].weather
                         )
                     )
                 }

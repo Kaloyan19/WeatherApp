@@ -15,4 +15,8 @@
     <string name="humidity">Влажност</string>
     <string name="wind">Вятър</string>
     <string name="switch_language">EN / BG</string>
+    <string name="five_day_forecast">5-Дневна прогноза</string>
+    <string name="min">Мин</string>
+    <string name="max">Макс</string>
+    <string name="wind_speed">м/с</string>
 </resources>
